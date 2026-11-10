@@ -56,6 +56,9 @@ jobs:
     name: 🛡️ SAST Scan (SonarQube & Gitleaks)
     needs: [lint-and-unit-tests]
     runs-on: ubuntu-latest
+    env:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+      SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
     steps:
       - name: Checkout Source Code (Full History for Blame/Telemetry)
         uses: actions/checkout@v4
@@ -75,27 +78,21 @@ jobs:
         continue-on-error: false
 
       - name: SonarQube Static Code Analysis (SAST)
-        if: ${{ secrets.SONAR_TOKEN != '' }}
+        if: ${{ env.SONAR_TOKEN != '' }}
         uses: sonarsource/sonarqube-scan-action@v6
-        env:
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
         continue-on-error: true
 
       - name: SonarQube Quality Gate Check
-        if: ${{ secrets.SONAR_TOKEN != '' }}
+        if: ${{ env.SONAR_TOKEN != '' }}
         uses: sonarsource/sonarqube-quality-gate-action@v1
         timeout-minutes: 5
-        env:
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
         continue-on-error: true
 
       - name: SonarQube Status Summary
-        if: ${{ secrets.SONAR_TOKEN == '' }}
+        if: ${{ env.SONAR_TOKEN == '' }}
         run: |
           echo "ℹ️ SONAR_TOKEN secret is not configured in repository secrets."
-          echo "SonarQube SAST gate skipped. To activate SonarCloud or self-hosted SonarQube analysis, configure SONAR_TOKEN and SONAR_HOST_URL in GitHub Secrets." >> $GITHUB_STEP_SUMMARY
+          echo "SonarQube SAST gate skipped. To activate SonarCloud or self-hosted SonarQube analysis, configure SONAR_TOKEN and SONAR_HOST_URL in GitHub Secrets." >> "$GITHUB_STEP_SUMMARY"
 
   # =========================================================================
   # 3. Software Composition Analysis (SCA): Trivy Dependency Scanning
@@ -137,7 +134,7 @@ jobs:
       - name: Normalize Repository Name (Lowercase)
         run: |
           LOWER_REPO=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
-          echo "IMAGE_NAME=${LOWER_REPO}" >> $GITHUB_ENV
+          echo "IMAGE_NAME=${LOWER_REPO}" >> "$GITHUB_ENV"
           echo "Target Registry Image: ghcr.io/${LOWER_REPO}"
 
       - name: Set up Docker Buildx
@@ -230,12 +227,12 @@ jobs:
           chmod 600 ~/.ssh/ec2_id_rsa
 
           echo "Synchronizing deployment files to AWS EC2 instance ($EC2_HOST)..."
-          ssh -o StrictHostKeyChecking=no -i ~/.ssh/ec2_id_rsa ${EC2_USER}@${EC2_HOST} "mkdir -p /opt/devsecops/monitoring"
-          scp -o StrictHostKeyChecking=no -i ~/.ssh/ec2_id_rsa docker-compose.yml ${EC2_USER}@${EC2_HOST}:/opt/devsecops/
-          scp -o StrictHostKeyChecking=no -i ~/.ssh/ec2_id_rsa -r monitoring/ ${EC2_USER}@${EC2_HOST}:/opt/devsecops/
+          ssh -o StrictHostKeyChecking=no -i ~/.ssh/ec2_id_rsa "${EC2_USER}@${EC2_HOST}" "mkdir -p /opt/devsecops/monitoring"
+          scp -o StrictHostKeyChecking=no -i ~/.ssh/ec2_id_rsa docker-compose.yml "${EC2_USER}@${EC2_HOST}:/opt/devsecops/"
+          scp -o StrictHostKeyChecking=no -i ~/.ssh/ec2_id_rsa -r monitoring/ "${EC2_USER}@${EC2_HOST}:/opt/devsecops/"
 
           echo "Executing rolling container update on AWS EC2..."
-          ssh -o StrictHostKeyChecking=no -i ~/.ssh/ec2_id_rsa ${EC2_USER}@${EC2_HOST} << EOF
+          ssh -o StrictHostKeyChecking=no -i ~/.ssh/ec2_id_rsa "${EC2_USER}@${EC2_HOST}" << EOF
             cd /opt/devsecops
             docker compose pull app || true
             docker compose up -d --remove-orphans
@@ -252,7 +249,7 @@ jobs:
 
           echo "Validating application health and liveness probe at http://${EC2_HOST}:3000/health..."
           for i in {1..10}; do
-            STATUS=$(curl -s -o /dev/null -w "%{http_code}" http://${EC2_HOST}:3000/health || echo "000")
+            STATUS=$(curl -s -o /dev/null -w "%{http_code}" "http://${EC2_HOST}:3000/health" || echo "000")
             if [ "$STATUS" -eq 200 ]; then
               echo "✅ Health check PASSED with HTTP 200 OK after attempt $i."
               exit 0
