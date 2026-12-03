@@ -1,15 +1,10 @@
-version: '3.8'
-
 services:
-  # ==========================================
-  # 1. DevSecOps Hardened Web Application
-  # ==========================================
-  app:
+  api:
     build:
       context: .
       dockerfile: Dockerfile
-    image: cloud-native-devsecops-app:latest
-    container_name: devsecops-app
+    image: ${IMAGE_NAME:-telemetry-rest-service}:${IMAGE_TAG:-latest}
+    container_name: ${COMPOSE_PROJECT_NAME:-telemetry}-api
     restart: unless-stopped
     read_only: true
     tmpfs:
@@ -17,139 +12,70 @@ services:
     security_opt:
       - no-new-privileges:true
     ports:
-      - "${APP_PORT:-8082}:3000"
+      - "${HOST_PORT:-8000}:${APP_PORT:-8000}"
     environment:
-      - NODE_ENV=production
-      - PORT=3000
-      - HOST=0.0.0.0
-      - APP_NAME=cloud-native-devsecops-app
-      - APP_VERSION=1.0.0
-    healthcheck:
-      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:3000/health/live"]
-      interval: 15s
-      timeout: 5s
-      retries: 3
-      start_period: 10s
+      APP_NAME: ${APP_NAME:-telemetry-rest-service}
+      APP_VERSION: ${APP_VERSION:-1.0.0}
+      APP_ENV: ${APP_ENV:-production}
+      APP_HOST: 0.0.0.0
+      APP_PORT: ${APP_PORT:-8000}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      LOG_FORMAT: ${LOG_FORMAT:-json}
+      LOG_FILE: ${LOG_FILE:-/app/logs/service.log}
+      LOG_MAX_BYTES: ${LOG_MAX_BYTES:-5242880}
+      LOG_BACKUP_COUNT: ${LOG_BACKUP_COUNT:-3}
+      DB_PATH: ${DB_PATH:-/app/data/telemetry.db}
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+    volumes:
+      - telemetry_data:/app/data
+      - telemetry_logs:/app/logs
     networks:
-      - devsecops-net
+      - telemetry_bridge
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import os, urllib.request; urllib.request.urlopen(f'http://127.0.0.1:{os.getenv(\"APP_PORT\", \"8000\")}/health/ready', timeout=3)",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
     logging:
       driver: "json-file"
       options:
         max-size: "10m"
         max-file: "3"
 
-  # ==========================================
-  # 2. Prometheus Monitoring & Telemetry
-  # ==========================================
-  prometheus:
-    image: prom/prometheus:v2.54.1
-    container_name: devsecops-prometheus
-    restart: unless-stopped
+  verifier:
+    image: ${IMAGE_NAME:-telemetry-rest-service}:${IMAGE_TAG:-latest}
+    container_name: ${COMPOSE_PROJECT_NAME:-telemetry}-verifier
+    profiles:
+      - verify
     read_only: true
-    tmpfs:
-      - /tmp
     security_opt:
       - no-new-privileges:true
-    ports:
-      - "${PROMETHEUS_PORT:-9090}:9090"
-    volumes:
-      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
-      - ./monitoring/prometheus/alert_rules.yml:/etc/prometheus/alert_rules.yml:ro
-      - prometheus-data:/prometheus
-    command:
-      - '--config.file=/etc/prometheus/prometheus.yml'
-      - '--storage.tsdb.path=/prometheus'
-      - '--web.console.libraries=/usr/share/prometheus/console_libraries'
-      - '--web.console.templates=/usr/share/prometheus/consoles'
-      - '--web.enable-lifecycle'
-    networks:
-      - devsecops-net
-    depends_on:
-      - app
-
-  # ==========================================
-  # 3. Grafana Analytics & Dashboards
-  # ==========================================
-  grafana:
-    image: grafana/grafana:11.2.0
-    container_name: devsecops-grafana
-    restart: unless-stopped
-    read_only: true
-    tmpfs:
-      - /tmp
-    security_opt:
-      - no-new-privileges:true
-    ports:
-      - "${GRAFANA_PORT:-3005}:3000"
     environment:
-      - GF_SECURITY_ADMIN_USER=${GRAFANA_ADMIN_USER:-admin}
-      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:-admin}
-      - GF_USERS_ALLOW_SIGN_UP=false
-    volumes:
-      - grafana-data:/var/lib/grafana
-      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
-      - ./monitoring/grafana/dashboards:/etc/grafana/provisioning/dashboards:ro
+      TARGET_URL: http://api:${APP_PORT:-8000}
+    command: ["python", "scripts/verify_bridge.py"]
     networks:
-      - devsecops-net
+      - telemetry_bridge
     depends_on:
-      - prometheus
-
-  # ==========================================
-  # 4. cAdvisor Container Resource Metrics
-  # ==========================================
-  cadvisor:
-    image: gcr.io/cadvisor/cadvisor:v0.49.1
-    container_name: devsecops-cadvisor
-    restart: unless-stopped
-    read_only: true
-    tmpfs:
-      - /tmp
-    security_opt:
-      - no-new-privileges:true
-    ports:
-      - "${CADVISOR_PORT:-8085}:8080"
-    volumes:
-      - /:/rootfs:ro
-      - /var/run:/var/run:ro
-      - /sys:/sys:ro
-      - /var/lib/docker/:/var/lib/docker:ro
-      - /dev/disk/:/dev/disk:ro
-    devices:
-      - /dev/kmsg
-    networks:
-      - devsecops-net
-
-  # ==========================================
-  # 5. Node Exporter Host OS Metrics
-  # ==========================================
-  node-exporter:
-    image: prom/node-exporter:v1.8.2
-    container_name: devsecops-node-exporter
-    restart: unless-stopped
-    read_only: true
-    security_opt:
-      - no-new-privileges:true
-    ports:
-      - "${NODE_EXPORTER_PORT:-9100}:9100"
-    volumes:
-      - /proc:/host/proc:ro
-      - /sys:/host/sys:ro
-      - /:/rootfs:ro
-    command:
-      - '--path.procfs=/host/proc'
-      - '--path.sysfs=/host/sys'
-      - '--path.rootfs=/rootfs'
-      - '--collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($$|/)'
-    networks:
-      - devsecops-net
+      api:
+        condition: service_healthy
 
 networks:
-  devsecops-net:
+  telemetry_bridge:
+    name: ${BRIDGE_NETWORK_NAME:-telemetry-isolated-bridge}
     driver: bridge
-    name: devsecops-network
+    driver_opts:
+      com.docker.network.bridge.enable_icc: "true"
+      com.docker.network.bridge.enable_ip_masquerade: "true"
 
 volumes:
-  prometheus-data:
-    name: devsecops-prometheus-data
-  grafana-data:
-    name: devsecops-grafana-data
+  telemetry_data:
+    name: ${DATA_VOLUME_NAME:-telemetry-persistent-data}
+  telemetry_logs:
+    name: ${LOGS_VOLUME_NAME:-telemetry-persistent-logs}

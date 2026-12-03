@@ -1,51 +1,53 @@
-# ==========================================
-# Multi-Stage Production Hardened Dockerfile
-# Security Guardrails:
-#  - Minimal base image (Alpine Linux)
-#  - Non-root execution (USER node)
-#  - Clean production dependencies only
-#  - Tini init process for signal handling
-#  - Removal of build tools and global npm from runner
-#  - Native container healthcheck
-# ==========================================
+# ==============================================================================
+# Multi-Stage Hardened Dockerfile for Python REST API & Telemetry Service
+# ==============================================================================
 
-# Stage 1: Dependencies Builder
-FROM node:20-alpine AS dependencies
+# Stage 1: Dependency Builder
+FROM python:3.12-slim AS builder
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+WORKDIR /build
+
+RUN python -m venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
+
+COPY requirements.txt .
+RUN pip install --upgrade pip && \
+    pip install --no-cache-dir -r requirements.txt
+
+# Stage 2: Minimal Non-Root Production Runtime
+FROM python:3.12-slim AS runtime
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PATH="/opt/venv/bin:$PATH" \
+    APP_HOST=0.0.0.0 \
+    APP_PORT=8000 \
+    DB_PATH=/app/data/telemetry.db \
+    LOG_FILE=/app/logs/service.log
+
 WORKDIR /app
 
-RUN apk add --no-cache libc6-compat
+# Create non-root runtime user and persistent mount directories
+RUN groupadd --gid 10001 appuser && \
+    useradd --uid 10001 --gid appuser --shell /usr/sbin/nologin --create-home appuser && \
+    mkdir -p /app/data /app/logs && \
+    chown -R appuser:appuser /app
 
-COPY package*.json ./
-RUN npm ci --only=production && npm cache clean --force
+# Copy isolated virtual environment and application source
+COPY --from=builder --chown=appuser:appuser /opt/venv /opt/venv
+COPY --chown=appuser:appuser app/ ./app/
+COPY --chown=appuser:appuser scripts/verify_bridge.py ./scripts/verify_bridge.py
 
-# Stage 2: Production Hardened Runtime
-FROM node:20-alpine AS runner
-WORKDIR /app
+USER appuser
 
-# Upgrade base packages to patch OS vulnerabilities, install tini, and remove unnecessary tooling
-RUN apk update && \
-    apk upgrade --no-cache && \
-    apk add --no-cache tini wget && \
-    rm -rf /var/cache/apk/* /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
+EXPOSE 8000
 
-ENV NODE_ENV=production \
-    PORT=3000 \
-    HOST=0.0.0.0
+HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=3 \
+  CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/live', timeout=3)" || exit 1
 
-# Copy node_modules with secure non-root permissions
-COPY --from=dependencies --chown=node:node /app/node_modules ./node_modules
-COPY --chown=node:node package.json ./
-COPY --chown=node:node src/ ./src/
-COPY --chown=node:node index.js ./
-
-# Switch to non-privileged user (node: UID 1000)
-USER node
-
-EXPOSE 3000
-
-# Docker native healthcheck aligned with SRE availability standards
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD wget --no-verbose --tries=1 --spider http://127.0.0.1:3000/health/live || exit 1
-
-ENTRYPOINT ["/sbin/tini", "--"]
-CMD ["node", "src/server.js"]
+CMD ["sh", "-c", "exec uvicorn app.main:app --host \"${APP_HOST}\" --port \"${APP_PORT}\" --no-access-log"]
