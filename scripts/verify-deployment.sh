@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Deployment Verification Script
+# Deployment & Runtime Security Verification Script
 # Validates Docker Compose config, isolated bridge networking, persistent volumes
-# across container restarts, and structured JSON operational logging.
+# across container restarts, structured JSON operational logging, and container
+# runtime security controls (non-root user, read-only rootfs, no-new-privileges).
 # ==============================================================================
 set -euo pipefail
 
@@ -31,10 +32,10 @@ echo "Validating Compose configuration ($ENV_FILE)..."
 echo "========================================================"
 docker compose --env-file "$ENV_FILE" config -q
 
-echo "[1/5] Building and starting containerized REST service..."
+echo "[1/6] Building and starting containerized REST service..."
 docker compose --env-file "$ENV_FILE" up -d --build
 
-echo "[2/5] Waiting for container healthcheck..."
+echo "[2/6] Waiting for container healthcheck..."
 for i in $(seq 1 20); do
     if python3 -c "import urllib.request; urllib.request.urlopen('${API_URL}/health/ready', timeout=2)" >/dev/null 2>&1; then
         echo "Container ready after check #${i}"
@@ -48,11 +49,11 @@ for i in $(seq 1 20); do
     sleep 1
 done
 
-echo "[3/5] Verifying isolated bridge network (${BRIDGE_NETWORK_NAME})..."
+echo "[3/6] Verifying isolated bridge network (${BRIDGE_NETWORK_NAME})..."
 docker network inspect "$BRIDGE_NETWORK_NAME" --format '{{.Driver}}' | grep -qx "bridge"
 docker compose --env-file "$ENV_FILE" --profile verify run --rm verifier
 
-echo "[4/5] Verifying persistent storage volume across container restart..."
+echo "[4/6] Verifying persistent storage volume across container restart..."
 EVENT_ID=$(python3 - <<PY
 import json, urllib.request
 req = urllib.request.Request(
@@ -93,7 +94,7 @@ with urllib.request.urlopen(req, timeout=5) as resp:
 print("Persistent volume verification PASSED for event ${EVENT_ID}")
 PY
 
-echo "[5/5] Verifying structured JSON operational logs in container volume..."
+echo "[5/6] Verifying structured JSON operational logs in container volume..."
 docker compose --env-file "$ENV_FILE" exec -T api python - <<'PY'
 import json
 from pathlib import Path
@@ -116,6 +117,24 @@ for key in ("timestamp", "level", "service", "environment", "request_id", "metho
 print(f"Verified {len(parsed)} structured JSON log records (events={sorted(events)})")
 PY
 
+echo "[6/6] Verifying container runtime security hardening..."
+docker compose --env-file "$ENV_FILE" exec -T api sh -c '
+  UID_VAL=$(id -u)
+  if [ "$UID_VAL" != "10001" ]; then
+    echo "ERROR: Expected non-root UID 10001, got $UID_VAL"
+    exit 1
+  fi
+  if touch /ro-filesystem-check 2>/dev/null; then
+    echo "ERROR: Root filesystem is writable!"
+    exit 1
+  fi
+  if ! grep -q "NoNewPrivs:[[:space:]]*1" /proc/self/status; then
+    echo "ERROR: no-new-privileges is not enforced!"
+    exit 1
+  fi
+  echo "Runtime security verified: UID=$UID_VAL, read_only=true, NoNewPrivs=1"
+'
+
 echo "========================================================"
-echo "Deployment verification PASSED!"
+echo "Deployment & security verification PASSED!"
 echo "========================================================"

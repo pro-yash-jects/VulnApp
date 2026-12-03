@@ -10,13 +10,16 @@ venv/
 ENV/
 env/
 
-# Testing & linting caches
+# Testing, security & linting caches / reports
 .pytest_cache/
 .ruff_cache/
 .coverage
 .coverage.*
 coverage.xml
 htmlcov/
+bandit-report.json
+trivy-*.sarif
+trivy-sbom.spdx.json
 
 # Local runtime storage & logs (persisted via Docker volumes in containers)
 data/

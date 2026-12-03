@@ -148,31 +148,27 @@ class TelemetryStore:
         offset: int = 0,
     ) -> tuple[list[TelemetryEventResponse], int]:
         """List persisted telemetry events with optional filtering and pagination."""
-        clauses: list[str] = []
-        params: list[Any] = []
-
-        if service_name:
-            clauses.append("service_name = ?")
-            params.append(service_name)
-        if status:
-            clauses.append("status = ?")
-            params.append(status)
-
-        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        filter_params = (service_name, service_name, status, status)
 
         with self._connect() as conn:
             total_row = conn.execute(
-                f"SELECT COUNT(*) AS cnt FROM telemetry_events {where_sql}",
-                params,
+                """
+                SELECT COUNT(*) AS cnt
+                FROM telemetry_events
+                WHERE (? IS NULL OR service_name = ?)
+                  AND (? IS NULL OR status = ?)
+                """,
+                filter_params,
             ).fetchone()
             rows = conn.execute(
-                f"""
+                """
                 SELECT * FROM telemetry_events
-                {where_sql}
+                WHERE (? IS NULL OR service_name = ?)
+                  AND (? IS NULL OR status = ?)
                 ORDER BY created_at DESC
                 LIMIT ? OFFSET ?
                 """,
-                [*params, limit, offset],
+                (*filter_params, limit, offset),
             ).fetchall()
 
         return [self._row_to_model(row) for row in rows], int(total_row["cnt"])

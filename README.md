@@ -1,41 +1,46 @@
 # Containerized REST API & Telemetry Workflow
 
-A containerized Python REST and operational telemetry service built with **FastAPI**, **Docker**, **Docker Compose**, and **GitHub Actions**.
+A containerized Python REST and operational telemetry service built with **FastAPI**, **Docker**, **Docker Compose**, and **GitHub Actions** with automated security guardrails.
 
 ## Key Capabilities
 
 - **Python REST & Telemetry Service (`app/`):** FastAPI application exposing RESTful CRUD endpoints for operational telemetry events (`/api/v1/events`), live runtime latency and traffic metrics (`/telemetry`), and liveness/readiness/storage health probes (`/health`, `/health/live`, `/health/ready`).
-- **Isolated Bridge Networking (`docker-compose.yml`):** Containers communicate exclusively over a dedicated Docker Compose bridge network (`telemetry_bridge`) with non-root execution, read-only root filesystems, and `no-new-privileges` hardening.
+- **Isolated Bridge Networking (`docker-compose.yml`):** Containers communicate exclusively over a dedicated Docker Compose bridge network (`telemetry_bridge`) with non-root execution (`UID 10001`), read-only root filesystems, and `no-new-privileges` hardening.
 - **Persistent Storage Volumes:** Named Docker volumes persist both SQLite telemetry records (`telemetry_data` -> `/app/data/telemetry.db`) and rotating operational log files (`telemetry_logs` -> `/app/logs/service.log`) across container restarts.
 - **Reproducible Environment Configurations:** Typed Pydantic configuration (`app/config.py`) paired with `.env.example`, `config/dev.env`, and `config/prod.env` profiles.
 - **Structured Operational Logging (`app/logging_config.py`):** Single-line JSON logs with `request_id` correlation, `duration_ms`, HTTP method/status, and lifecycle events (`app_startup`, `app_shutdown`, `telemetry_event_created`) emitted to both `stdout` and `/app/logs/service.log`.
-- **Automated GitHub Actions CI & Deployment Verification (`.github/workflows/ci.yml`):** Runs `ruff` lint/format checks, `pytest` with coverage enforcement, Docker Compose config validation across all environment profiles, bridge-network verification, persistence checks across container restarts, and structured JSON log validation.
+- **Automated Security & CI Pipeline (`.github/workflows/ci.yml`):**
+  - **Code Quality & Testing:** `ruff check`, `ruff format --check`, and `pytest` with coverage threshold enforcement (`>= 85%`).
+  - **Secret Detection:** `gitleaks` scans commit history and repository files for leaked credentials.
+  - **Python SAST & SCA:** `bandit` static security analysis on `app/` and `pip-audit` dependency CVE verification.
+  - **Container Security & SBOM:** `hadolint` Dockerfile security linting, `trivy fs` (vuln + misconfig) and `trivy image` scanning with SARIF upload to GitHub Security, plus SPDX SBOM generation.
+  - **Deployment & Runtime Hardening Verification:** Automated Compose verification validating isolated bridge networking, restart persistence, structured JSON operational logs, non-root `UID 10001`, `read_only: true`, and `NoNewPrivs=1`.
 
 ## Repository Structure
 
 ```text
 .
-├── .github/workflows/ci.yml      # Automated GitHub Actions CI & verification pipeline
+├── .github/workflows/ci.yml      # GitHub Actions CI, security gates & verification
 ├── app/
-│   ├── __init__.py
-│   ├── config.py                 # Typed environment settings
-│   ├── logging_config.py         # Structured JSON logging + correlation IDs
-│   ├── main.py                   # FastAPI app, middleware & REST routes
-│   ├── schemas.py                # Pydantic v2 request/response models
-│   ├── storage.py                # Volume-backed SQLite telemetry store
+│   ├── __init__.py               # Package marker and version metadata
+│   ├── config.py                 # Typed environment configuration loader
+│   ├── logging_config.py         # Structured JSON logging & correlation IDs
+│   ├── main.py                   # FastAPI app factory, middleware & REST routes
+│   ├── schemas.py                # Pydantic v2 request/response schemas
+│   ├── storage.py                # Volume-backed SQLite telemetry repository
 │   └── telemetry.py              # In-memory request & latency percentile collector
 ├── config/
 │   ├── dev.env                   # Reproducible development profile
 │   └── prod.env                  # Reproducible production profile
 ├── scripts/
 │   ├── verify_bridge.py          # Container-to-container bridge verification script
-│   └── verify-deployment.sh      # End-to-end Compose, persistence & log verification
+│   └── verify-deployment.sh      # End-to-end Compose, persistence, log & security check
 ├── tests/
-│   ├── conftest.py
-│   ├── test_api.py
-│   ├── test_health.py
-│   ├── test_logging.py
-│   └── test_telemetry.py
+│   ├── conftest.py               # Isolated temp storage/log pytest fixtures
+│   ├── test_api.py               # CRUD & validation tests
+│   ├── test_health.py            # Health & probe tests (including 503 degradation)
+│   ├── test_logging.py           # Structured JSON log & correlation ID tests
+│   └── test_telemetry.py         # Telemetry metrics & restart persistence tests
 ├── .dockerignore
 ├── .env.example
 ├── .gitignore
@@ -62,7 +67,7 @@ A containerized Python REST and operational telemetry service built with **FastA
 
 ## Quickstart
 
-### 1. Run Locally with Python
+### 1. Run Quality, Security & Unit Tests Locally
 
 ```bash
 python3.12 -m venv .venv
@@ -71,6 +76,8 @@ pip install -r requirements-dev.txt
 
 ruff check app tests scripts/verify_bridge.py
 ruff format --check app tests scripts/verify_bridge.py
+bandit -r app -ll
+pip-audit -r requirements.txt
 pytest --cov=app --cov-report=term-missing
 ```
 
@@ -89,9 +96,9 @@ curl -s http://localhost:8000/health | python3 -m json.tool
 curl -s http://localhost:8000/telemetry | python3 -m json.tool
 ```
 
-### 3. Run Full Automated Deployment Verification
+### 3. Run Full Automated Deployment & Security Verification
 
-Runs Compose validation, container build, isolated bridge verification (`--profile verify`), volume persistence across `docker compose restart`, and JSON operational log verification:
+Validates Compose config, builds the hardened image, verifies bridge networking (`--profile verify`), confirms persistent storage across `docker compose restart`, validates JSON operational logs, and verifies container runtime security (`UID 10001`, `read_only`, `NoNewPrivs`):
 
 ```bash
 ./scripts/verify-deployment.sh .env.example
