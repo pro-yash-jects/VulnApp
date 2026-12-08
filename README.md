@@ -81,19 +81,37 @@ pip-audit -r requirements.txt
 pytest --cov=app --cov-report=term-missing
 ```
 
-### 2. Run with Docker Compose
+### 2. Run with Docker Compose & Cloudflare Tunnel
 
-Choose a reproducible environment profile (`.env.example`, `config/dev.env`, or `config/prod.env`):
+1. Create your local `.env` file from `.env.example` (`.env` is gitignored so credentials are never committed):
 
 ```bash
-docker compose --env-file .env.example up -d --build
+cp .env.example .env
 ```
 
-Verify endpoints:
+2. Edit `.env` and replace `TUNNEL_TOKEN` with your Cloudflare Zero Trust Tunnel token:
+
+```dotenv
+TUNNEL_TOKEN=your_real_tunnel_token
+```
+
+3. Start the stack (the `api` service binds only to `127.0.0.1:8000` for local debugging, while `cloudflared` exposes it securely over the encrypted tunnel):
 
 ```bash
-curl -s http://localhost:8000/health | python3 -m json.tool
-curl -s http://localhost:8000/telemetry | python3 -m json.tool
+docker compose up -d --build
+```
+
+4. In Cloudflare Zero Trust (**Networks > Tunnels > Public Hostnames**), point your hostname to the internal Docker Compose service URL:
+
+```text
+http://api:8000
+```
+
+Verify locally via loopback:
+
+```bash
+curl -s http://127.0.0.1:8000/health | python3 -m json.tool
+curl -s http://127.0.0.1:8000/telemetry | python3 -m json.tool
 ```
 
 ### 3. Run Full Automated Deployment & Security Verification

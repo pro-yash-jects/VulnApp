@@ -12,7 +12,8 @@ services:
     security_opt:
       - no-new-privileges:true
     ports:
-      - "${HOST_PORT:-8000}:${APP_PORT:-8000}"
+      # Bound strictly to loopback so external traffic enters only via Cloudflare Tunnel
+      - "127.0.0.1:${HOST_PORT:-8000}:${APP_PORT:-8000}"
     environment:
       APP_NAME: ${APP_NAME:-telemetry-rest-service}
       APP_VERSION: ${APP_VERSION:-1.0.0}
@@ -43,6 +44,27 @@ services:
       timeout: 5s
       retries: 5
       start_period: 5s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  cloudflared:
+    image: cloudflare/cloudflared:2026.12.0
+    container_name: ${COMPOSE_PROJECT_NAME:-telemetry}-cloudflared
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:-dummy_ci_token}
+    networks:
+      - telemetry_bridge
+    depends_on:
+      api:
+        condition: service_healthy
     logging:
       driver: "json-file"
       options:

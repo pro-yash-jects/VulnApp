@@ -138,6 +138,7 @@ jobs:
 
       - name: Validate reproducible environment configs
         run: |
+          docker compose config -q
           docker compose --env-file .env.example config -q
           docker compose --env-file config/dev.env config -q
           docker compose --env-file config/prod.env config -q
